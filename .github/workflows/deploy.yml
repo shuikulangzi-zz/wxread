@@ -1,13 +1,13 @@
 name: wxread
 
 concurrency:
-  group: ${{ github.workflow }} # 使用工作流名称作为并发组的key
+  group: ${{ github.workflow }}${{ inputs.check_only && '-check' || '' }}
   cancel-in-progress: true    # 取消任何正在进行的相同并发组的工作流
 
 on:
   schedule:
-    # 凌晨任务：北京时间每天 01:00（UTC 前一天 17:00）
-    - cron: '0 17 * * *'
+    # 凌晨任务：北京时间每天 01:17（UTC 前一天 17:17）
+    - cron: '17 17 * * *'
     # 早间任务：北京时间每天 05:00（UTC 前一天 21:00）
     #- cron: '0 21 * * *'
     # 午间任务：北京时间每天 11:40（UTC 03:40）
@@ -15,9 +15,35 @@ on:
     # 晚间任务：北京时间每天 22:00（UTC 14:00）
     #- cron: '0 14 * * *'
   workflow_dispatch:  # 手动触发
+    inputs:
+      check_only:
+        description: '仅检查调度，不执行阅读或推送'
+        type: boolean
+        default: false
 
 jobs:
+  check_schedule:
+    if: ${{ inputs.check_only }}
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      contents: read
+    steps:
+      - name: Check workflow state and schedule
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          repo="repos/$GITHUB_REPOSITORY"
+          state=$(gh api "$repo/actions/workflows/deploy.yml" --jq '.state')
+          echo "Workflow state: $state"
+          test "$state" = active
+          gh api -H 'Accept: application/vnd.github.raw+json' \
+            "$repo/contents/.github/workflows/deploy.yml?ref=$GITHUB_SHA" |
+            grep -E '^[[:space:]]*-[[:space:]]+cron:'
+
   deploy:
+    if: ${{ !inputs.check_only }}
     runs-on: ubuntu-22.04
     environment: AutoRead  # 指定环境
 
@@ -57,7 +83,7 @@ jobs:
 
   keepalive-job:
     name: Keepalive Workflow
-    if: ${{ always() }}
+    if: ${{ always() && !inputs.check_only }}
     needs: deploy
     runs-on: ubuntu-latest
     permissions:
